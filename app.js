@@ -1,122 +1,103 @@
 const express = require("express");
 const app = express();
 const mongoose = require("mongoose");
-const Listing = require("./models/listing.js");
 const path = require("path");
 const methodOverride = require("method-override");
-const ejsMate=require("ejs-mate");
-const wrapAsync=require("./utils/wrapAsync.js");
+const ejsMate = require("ejs-mate");
+const wrapAsync = require("./utils/wrapAsync");
+const ExpressError = require("./utils/ExpressError");
+
+const Listing = require("./models/listing");
+const Review = require("./models/review");
+
 const MONGO_URL = "mongodb://127.0.0.1:27017/wanderlust";
-const ExpressError=require("./utils/ExpressError.js");
-const Review = require("./models/review.js");
 
-main()
-  .then(() => {
-    console.log("connected to DB");
-  })
-  .catch((err) => {
-    console.log(err);
-  });
+// Connect to MongoDB
+mongoose.connect(MONGO_URL)
+  .then(() => console.log("Connected to DB"))
+  .catch(err => console.log(err));
 
-async function main() {+
-  await mongoose.connect(MONGO_URL);
-}
-
-app.engine('ejs',ejsMate);
+// Middleware
+app.engine("ejs", ejsMate);
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 app.use(express.urlencoded({ extended: true }));
 app.use(methodOverride("_method"));
-app.use(express.static(path.join(__dirname,"/public")));
+app.use(express.static(path.join(__dirname, "public")));
 
+// Root route
 app.get("/", (req, res) => {
   res.send("Hi, I am root");
 });
 
-//Index Route
-app.get("/listings", async (req, res) => {
+// INDEX - all listings
+app.get("/listings", wrapAsync(async (req, res) => {
   const allListings = await Listing.find({});
-  res.render("listings/index.ejs", { allListings });
-});
+  res.render("listings/index", { allListings });
+}));
 
-//New Route
+// NEW - form to create listing
 app.get("/listings/new", (req, res) => {
-  res.render("listings/new.ejs");
+  res.render("listings/new");
 });
 
-//Show Route
-app.get("/listings/:id", async (req, res) => {
-  let { id } = req.params;
-  const listing = await Listing.findById(id);
-  res.render("listings/show.ejs", { listing });
-});
-
-//Create Route
-app.post("/listings", wrapAsync(async (req, res,next) => {
+// CREATE - save new listing
+app.post("/listings", wrapAsync(async (req, res) => {
   const newListing = new Listing(req.body.listing);
   await newListing.save();
   res.redirect("/listings");
-})
-);
+}));
 
-app.get("/listings/:id/edit", async (req, res) => {
-  let listing = await Listing.findById(req.params.id).populate("owner");
+// SHOW - single listing
+app.get("/listings/:id", wrapAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const listing = await Listing.findById(id).populate("reviews");
   if (!listing) {
-    throw new ExpressError(404, "Listing not found");
+    return next(new ExpressError(404, "Listing not found"));
+  }
+  res.render("listings/show", { listing });
+}));
+
+// EDIT - form to edit listing
+app.get("/listings/:id/edit", wrapAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const listing = await Listing.findById(id);
+  if (!listing) {
+    return next(new ExpressError(404, "Listing not found"));
   }
   res.render("listings/edit", { listing });
-});
+}));
 
-//Update Route
-app.put("/listings/:id ", async (req, res) => {
-  let { id } = req.params;
+// UPDATE - save edits
+app.put("/listings/:id", wrapAsync(async (req, res) => {
+  const { id } = req.params;
   await Listing.findByIdAndUpdate(id, { ...req.body.listing });
   res.redirect(`/listings/${id}`);
-});
+}));
 
-//Delete Route
-app.delete("/listings/:id", async (req, res) => {
-  let { id } = req.params;
-  let deletedListing = await Listing.findByIdAndDelete(id);
-  console.log(deletedListing);
+// DELETE - remove listing
+app.delete("/listings/:id", wrapAsync(async (req, res) => {
+  const { id } = req.params;
+  await Listing.findByIdAndDelete(id);
   res.redirect("/listings");
-});
+}));
 
-app.all(/.*/, (req,res, next) => 
-{
-  next(new ExpressError(404,"page not found!"));
-});
-
-app.use((err,req,res,next)=>
-{
-  let{statusCode=500, message="Something went wrong!"}=err;
-  res.status(statusCode).send(message);
-
-});
-
-//reveiw 
-// app.post("/listings/:id/reviews", async(req, res)=>{
-  // let listing=await Listing.findById(req.params.id);
-  // let newReview= new Review(req.body.review);
-  // listing.review.push(newReview);
-  // await newReview.save();
-  // await listing.save();
-  // console.log(" new review saved");
-  // res.send("new review saved");
-  // res.redirect(`/listings/${listing._id}`);
-// 
-// });
-// 
-app.post("/listings/:id/reviews", async (req, res) => {
-  let listing = await Listing.findById(req.params.id);
-  let newReview = new Review(req.body.review);  // create new review
-  listing.reviews.push(newReview);              // push review into listing
-  await newReview.save();
+// CREATE REVIEW
+app.post("/listings/:id/reviews", wrapAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const listing = await Listing.findById(id);
+  if (!listing) {
+    return next(new ExpressError(404, "Listing not found"));
+  }
+  const review = new Review(req.body.review);
+  listing.reviews.push(review);
+  await review.save();
   await listing.save();
-  console.log("New review saved");
-  res.redirect(`/listings/${listing._id}`);
-});
-// 
+  res.redirect(`/listings/${id}`);
+}));
+
+
+// Start server
 app.listen(8080, () => {
-  console.log("server is listening to port 8080");
+  console.log("Server listening on port 8080");
 });
